@@ -1,0 +1,365 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+  schemas   = ["devsync"]
+}
+
+enum ProjectRole {
+  OWNER
+  EDITOR
+  VIEWER
+  @@schema("devsync")
+}
+
+enum ProjectVisibility {
+  PRIVATE
+  SHARED
+  PUBLIC
+  @@schema("devsync")
+}
+
+enum NotificationType {
+  PROJECT_SHARED
+  USER_JOINED
+  COMMENT_ADDED
+  COMMENT_REPLY
+  AI_FINISHED
+  INVITE_ACCEPTED
+  PROJECT_UPDATED
+  MENTION
+  ROOM_INVITE
+  @@schema("devsync")
+}
+
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  @@schema("devsync")
+}
+
+model User {
+  id            String    @id @default(cuid())
+  supabaseId    String    @unique
+  email         String    @unique
+  username      String    @unique
+  displayName   String?
+  avatarUrl     String?
+  bio           String?   @db.Text
+  theme         String    @default("dark")
+  language      String    @default("en")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  ownedProjects   Project[]         @relation("ProjectOwner")
+  memberships     ProjectMember[]
+  messages        Message[]
+  comments        Comment[]
+  commentReplies  CommentReply[]
+  notifications   Notification[]
+  versions        FileVersion[]
+  invitesSent     Invite[]          @relation("InviteSender")
+  invitesReceived Invite[]          @relation("InviteReceiver")
+  starredProjects StarredProject[]
+  sessions        Session[]
+  auditLogs       AuditLog[]
+  recentSearches  RecentSearch[]
+  readReceipts    MessageRead[]
+
+  @@index([email])
+  @@index([username])
+  @@schema("devsync")
+}
+
+model Project {
+  id          String            @id @default(cuid())
+  name        String
+  description String?           @db.Text
+  slug        String
+  visibility  ProjectVisibility @default(PRIVATE)
+  language    String            @default("typescript")
+  isArchived  Boolean           @default(false)
+  roomCode    String            @unique @default(cuid())
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  lastOpenedAt DateTime         @default(now())
+
+  ownerId String
+  owner   User   @relation("ProjectOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+
+  members       ProjectMember[]
+  folders       Folder[]
+  files         File[]
+  messages      Message[]
+  comments      Comment[]
+  notifications Notification[]
+  invites       Invite[]
+  starredBy     StarredProject[]
+  versions      FileVersion[]
+  auditLogs     AuditLog[]
+
+  @@unique([ownerId, slug])
+  @@index([ownerId])
+  @@index([roomCode])
+  @@index([updatedAt])
+  @@index([lastOpenedAt])
+  @@schema("devsync")
+}
+
+model ProjectMember {
+  id        String      @id @default(cuid())
+  role      ProjectRole @default(EDITOR)
+  joinedAt  DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([userId])
+  @@index([projectId])
+  @@schema("devsync")
+}
+
+model Folder {
+  id        String   @id @default(cuid())
+  name      String
+  path      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  projectId  String
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parentId   String?
+  parent     Folder?  @relation("FolderTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children   Folder[] @relation("FolderTree")
+  files      File[]
+
+  @@unique([projectId, path])
+  @@index([projectId])
+  @@index([parentId])
+  @@schema("devsync")
+}
+
+model File {
+  id        String   @id @default(cuid())
+  name      String
+  path      String
+  language  String   @default("plaintext")
+  content   String   @default("") @db.Text
+  size      Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  folderId  String?
+  folder    Folder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
+
+  versions FileVersion[]
+  comments Comment[]
+
+  @@unique([projectId, path])
+  @@index([projectId])
+  @@index([folderId])
+  @@schema("devsync")
+}
+
+model FileVersion {
+  id        String   @id @default(cuid())
+  content   String   @db.Text
+  message   String?
+  createdAt DateTime @default(now())
+
+  fileId    String
+  file      File    @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User    @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([fileId, createdAt])
+  @@index([projectId])
+  @@schema("devsync")
+}
+
+model Message {
+  id        String   @id @default(cuid())
+  content   String   @db.Text
+  emoji     String?
+  attachmentUrl  String?
+  attachmentType String?
+  attachmentName String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User    @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  reads     MessageRead[]
+
+  @@index([projectId, createdAt])
+  @@index([authorId])
+  @@schema("devsync")
+}
+
+model MessageRead {
+  id     String   @id @default(cuid())
+  readAt DateTime @default(now())
+
+  messageId String
+  message   Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@schema("devsync")
+}
+
+model Comment {
+  id         String   @id @default(cuid())
+  content    String   @db.Text
+  lineStart  Int
+  lineEnd    Int
+  resolved   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  fileId    String
+  file      File    @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User    @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  replies   CommentReply[]
+
+  @@index([fileId])
+  @@index([projectId])
+  @@schema("devsync")
+}
+
+model CommentReply {
+  id        String   @id @default(cuid())
+  content   String   @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  commentId String
+  comment   Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User    @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([commentId])
+  @@schema("devsync")
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  type      NotificationType
+  title     String
+  body      String
+  read      Boolean          @default(false)
+  metadata  Json?
+  createdAt DateTime         @default(now())
+
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read, createdAt])
+  @@schema("devsync")
+}
+
+model Invite {
+  id        String       @id @default(cuid())
+  email     String
+  role      ProjectRole  @default(EDITOR)
+  status    InviteStatus @default(PENDING)
+  token     String       @unique @default(cuid())
+  expiresAt DateTime
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  projectId  String
+  project    Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  senderId   String
+  sender     User    @relation("InviteSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiverId String?
+  receiver   User?   @relation("InviteReceiver", fields: [receiverId], references: [id], onDelete: SetNull)
+
+  @@index([email])
+  @@index([token])
+  @@index([projectId])
+  @@schema("devsync")
+}
+
+model StarredProject {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, projectId])
+  @@schema("devsync")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  refreshToken String?
+  userAgent    String?
+  ipAddress    String?
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@schema("devsync")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  action    String
+  entity    String
+  entityId  String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([projectId, createdAt])
+  @@schema("devsync")
+}
+
+model RecentSearch {
+  id        String   @id @default(cuid())
+  query     String
+  type      String   @default("all")
+  createdAt DateTime @default(now())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@schema("devsync")
+}
